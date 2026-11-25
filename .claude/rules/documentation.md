@@ -1,33 +1,21 @@
 ---
 paths:
-  - "docs/**"
-  - "README.md"
+  - 'docs/**'
+  - 'README.md'
+  - 'openspec/specs/**'
 ---
 
 # Documentation
 
 Keep documentation consistent with the actual implementation.
 
-When a significant architectural decision or system contract changes,
-check whether the following files are affected: `README.md`,
-`docs/architecture.md`, `docs/frontend.md`, `docs/backend.md`,
-`docs/cursor-context.md`.
+When an architectural decision or system contract changes, check the README
+and the relevant OpenSpec specifications. Update the roadmap when priorities,
+dependencies, or task status change.
 
 ## Responsibilities
 
-- **README.md** — project overview, setup instructions, development
-  instructions, high-level project information.
-- **docs/architecture.md** — system architecture, major architectural
-  decisions, module boundaries, data flow, architectural constraints.
-- **docs/frontend.md** — frontend architecture, frontend-specific
-  conventions, state management architecture, UI architecture.
-- **docs/backend.md** — backend architecture, API architecture,
-  persistence, runtime architecture, infrastructure decisions.
-- **docs/cursor-context.md** — concise context for AI-assisted
-  development: project purpose, tech stack, current architecture,
-  important domain boundaries, current development priorities, future
-  architectural direction. Don't duplicate detailed engineering rules from
-  `.claude/rules/` inside this file.
-
-When documentation is outdated because of an architectural change,
-explicitly mention which documentation should be updated.
+- **README.md** — project overview, local setup, current architecture, and production readiness.
+- **docs/roadmap.md** — Botizator priorities, task dependencies, and milestones. Check the landing page copy
+  when changing statuses for items it displays.
+- **openspec/specs/** — requirements and behavior scenarios.

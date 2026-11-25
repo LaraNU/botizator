@@ -18,6 +18,8 @@ describe('RoadmapSection', () => {
         availableTitle: 'Available now',
         inProgressTitle: 'In progress',
         plannedTitle: 'Planned',
+        'available.autosave': 'Autosave in the editor',
+        'planned.observability': 'Structured logging and error monitoring',
       };
       return dictionary[key] ?? key;
     });
@@ -29,5 +31,7 @@ describe('RoadmapSection', () => {
     expect(screen.getByRole('heading', { name: 'Available now' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'In progress' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Planned' })).toBeInTheDocument();
+    expect(screen.getByText('Autosave in the editor')).toBeInTheDocument();
+    expect(screen.getByText('Structured logging and error monitoring')).toBeInTheDocument();
   });
 });
