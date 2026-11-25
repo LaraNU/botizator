@@ -197,6 +197,35 @@ describe('validateWorkflow', () => {
     });
   });
 
+  describe('graph from the trap-loop report', () => {
+    it('warns about every node that cannot reach end and stays publishable', () => {
+      const nodes: AppNode[] = [
+        makeStartNode('start-1'),
+        makeMessageNode('m1'),
+        makeMessageNode('m2'),
+        makeQuestionNode('q'),
+        makeEndNode('end-1'),
+      ];
+      const edges: AppEdge[] = [
+        makeEdge('e1', 'start-1', 'm1'),
+        makeEdge('e2', 'm1', 'm2'),
+        makeEdge('e3', 'm2', 'q'),
+        // The only exit of q leads back into the loop, so end-1 is never executed.
+        makeEdge('e4', 'q', 'm2'),
+      ];
+
+      const result = validateWorkflow({ nodes, edges });
+
+      const trappedIds = result.issues
+        .filter((i) => i.code === 'NODE_CANNOT_REACH_END')
+        .map((i) => i.nodeId)
+        .sort();
+      expect(trappedIds).toEqual(['m1', 'm2', 'q', 'start-1']);
+      expect(result.isValid).toBe(true);
+      expect(result.errorCount).toBe(0);
+    });
+  });
+
   describe('workflows with warnings only', () => {
     it('returns isValid=true when only warnings are present', () => {
       // Valid structure but with an unreachable node and empty summary

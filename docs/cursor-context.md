@@ -106,7 +106,8 @@ The workflow entity contains:
 - isolated Zustand Vanilla Store (one store instance per editor, provided via React Context — never a global singleton)
 - React Context provider
 - selectors and mutations
-- workflow validation (4-phase: graph structure, cycles without a waiting node, node connections — required
+- workflow validation (4-phase: graph structure — including nodes that cannot reach any `end` node, cycles
+  without a waiting node, node connections — required
   edges, at most one edge per output, dead-end linear nodes — and node data, including non-empty
   `message`/`question` text)
 - node semantics (`model/node-semantics.ts`: which node types wait for user input and what outputs each type

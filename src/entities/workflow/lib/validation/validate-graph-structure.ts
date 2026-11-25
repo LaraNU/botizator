@@ -1,50 +1,8 @@
 import type { AppEdge, AppNode } from '../../model/types';
 
+import { buildForwardAdjacency, buildReverseAdjacency, collectReachableNodeIds } from '../graph';
+
 import type { ValidationIssue } from './types';
-
-/**
- * BFS from the start node following directed edges.
- * Returns the set of node ids reachable from start.
- * Returns an empty set when no start node exists.
- */
-function findReachableNodeIds(nodes: AppNode[], edges: AppEdge[]): Set<string> {
-  const startNode = nodes.find((n) => n.type === 'start');
-
-  if (!startNode) {
-    return new Set();
-  }
-
-  const adjacency = new Map<string, string[]>();
-
-  for (const edge of edges) {
-    const targets = adjacency.get(edge.source) ?? [];
-    targets.push(edge.target);
-    adjacency.set(edge.source, targets);
-  }
-
-  const visited = new Set<string>();
-  const queue: string[] = [startNode.id];
-
-  while (queue.length > 0) {
-    const nodeId = queue.pop()!;
-
-    if (visited.has(nodeId)) {
-      continue;
-    }
-
-    visited.add(nodeId);
-
-    const neighbors = adjacency.get(nodeId) ?? [];
-
-    for (const neighbor of neighbors) {
-      if (!visited.has(neighbor)) {
-        queue.push(neighbor);
-      }
-    }
-  }
-
-  return visited;
-}
 
 /**
  * Validates overall graph topology:
@@ -52,6 +10,8 @@ function findReachableNodeIds(nodes: AppNode[], edges: AppEdge[]): Set<string> {
  * - end node existence
  * - start node connectivity
  * - node reachability from start
+ * - reachability of an end node (or an already reported dead end) from every
+ *   node reachable from start
  */
 export function validateGraphStructure(nodes: AppNode[], edges: AppEdge[]): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
@@ -94,9 +54,12 @@ export function validateGraphStructure(nodes: AppNode[], edges: AppEdge[]): Vali
     });
   }
 
-  // Reachability check only makes sense when there is exactly one start node.
+  // Reachability checks only make sense when there is exactly one start node.
   if (startNodes.length === 1) {
-    const reachable = findReachableNodeIds(nodes, edges);
+    const reachable = collectReachableNodeIds(
+      [startNodes[0].id],
+      buildForwardAdjacency(nodes, edges)
+    );
 
     for (const node of nodes) {
       if (!reachable.has(node.id)) {
@@ -106,6 +69,31 @@ export function validateGraphStructure(nodes: AppNode[], edges: AppEdge[]): Vali
           nodeId: node.id,
           messageKey: 'validation.unreachableNode',
         });
+      }
+    }
+
+    // Without any end node NO_END_NODE already covers the problem.
+    if (endNodes.length > 0) {
+      // Built from raw edges on purpose: a node whose only edge points to a
+      // missing node is not a dead end, so this check is what reports it.
+      const sourceIds = new Set(edges.map((e) => e.source));
+      // Dead ends are reported by their own checks, so paths into them are
+      // treated as exits to avoid flagging every node upstream of a dead end.
+      const exitIds = nodes
+        .filter((n) => n.type === 'end' || !sourceIds.has(n.id))
+        .map((n) => n.id);
+      const canReachExit = collectReachableNodeIds(exitIds, buildReverseAdjacency(nodes, edges));
+
+      for (const node of nodes) {
+        // Unreachable nodes are reported as UNREACHABLE_NODE.
+        if (reachable.has(node.id) && !canReachExit.has(node.id)) {
+          issues.push({
+            severity: 'warning',
+            code: 'NODE_CANNOT_REACH_END',
+            nodeId: node.id,
+            messageKey: 'validation.nodeCannotReachEnd',
+          });
+        }
       }
     }
   }

@@ -9,7 +9,8 @@ import { validateNodeData } from './validate-node-data';
  * Main validation entry point.
  *
  * Runs the validation phases in sequence and aggregates all issues:
- * 1. validateGraphStructure  — topology: start/end nodes, connectivity, reachability
+ * 1. validateGraphStructure  — topology: start/end nodes, connectivity, reachability from start
+ *                              and of an end node
  * 2. validateCycles          — no cycle may skip every waiting node (question, choice)
  * 3. validateNodeConnections — required edges per node type (condition branches, choice buttons)
  * 4. validateNodeData        — per-node data integrity via the node validator registry

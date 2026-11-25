@@ -111,6 +111,35 @@ Workflow validation SHALL report a warning for every `message`, `question` or `s
 - **WHEN** an `end` node has no outgoing edge
 - **THEN** validation returns no `NODE_HAS_NO_OUTGOING_EDGE` warning for it
 
+### Requirement: Nodes that cannot reach an end node are reported as warnings
+
+When the graph has exactly one `start` node and at least one `end` node, workflow validation SHALL report a warning for every node that is reachable from `start`, has at least one outgoing edge, and from which no `end` node can be reached by following edges, because the dialog can never finish and the answers collected by the `end` node are never saved. Each such node SHALL produce one issue with severity `warning`, the code `NODE_CANNOT_REACH_END`, the id of that node, and a translation key for the message. A path that leads into a node without outgoing edges SHALL NOT produce this warning, because that dead end is already reported by its own check. The warning SHALL NOT be produced for nodes unreachable from `start`, for `end` nodes, or when the graph has no `end` node. The check is static and treats every edge as a possible path, so it SHALL NOT detect a trap hidden behind an output with several edges (already an error, `MULTIPLE_EDGES_FROM_OUTPUT`), an edge left over from a removed `choice` button, or a `condition` branch whose value never matches.
+
+#### Scenario: Trap loop is reported on the loop and on the chain leading into it
+
+- **WHEN** the graph contains `start → message M1 → message M2 → question Q → message M2` and a separate, unconnected `end` node
+- **THEN** validation returns one `NODE_CANNOT_REACH_END` warning for each of `start`, M1, M2 and Q, and `isValid` stays true
+
+#### Scenario: Loop with an exit is valid
+
+- **WHEN** a `choice` node has one button leading through a `message` back to the `choice` and another button leading to `end`, or a `condition` node has one branch looping back and the other leading to `end`
+- **THEN** validation returns no `NODE_CANNOT_REACH_END` warning
+
+#### Scenario: Missing end node is reported only once
+
+- **WHEN** the graph has no `end` node
+- **THEN** validation returns `NO_END_NODE` and no `NODE_CANNOT_REACH_END` warning
+
+#### Scenario: Unreachable nodes are reported only as unreachable
+
+- **WHEN** a loop of nodes is not reachable from `start`
+- **THEN** validation returns `UNREACHABLE_NODE` for those nodes and no `NODE_CANNOT_REACH_END` warning
+
+#### Scenario: Dead end is reported only by its own check
+
+- **WHEN** `start → message A → message B` and B has no outgoing edge
+- **THEN** validation returns `NODE_HAS_NO_OUTGOING_EDGE` for B and no `NODE_CANNOT_REACH_END` warning for `start`, A or B
+
 ### Requirement: New output and text errors block publishing but not saving
 
 A workflow with a `MULTIPLE_EDGES_FROM_OUTPUT` or `EMPTY_NODE_TEXT` error SHALL be treated like any other validation error: the editor SHALL refuse to open the publish dialog, and SHALL still allow the draft to be saved (manually or by autosave) with the existing "saved with errors" feedback.
