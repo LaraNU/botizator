@@ -1,4 +1,4 @@
-# BotFlow Platform
+# Botizator
 
 A visual, no-code constructor for Telegram chatbots. Users design conversation flows on a visual canvas and
 publish them as live Telegram bots — no scripting required.
@@ -15,7 +15,7 @@ register, build, and publish their own bots.
 
 ## Table of Contents
 
-- [BotFlow Platform](#botflow-platform)
+- [Botizator](#botizator)
   - [Table of Contents](#table-of-contents)
   - [Product Overview](#product-overview)
   - [Product Goals and Evolution](#product-goals-and-evolution)
@@ -42,7 +42,7 @@ register, build, and publish their own bots.
 
 ## Product Overview
 
-Chat Bot Constructor lets a user:
+Botizator lets a user:
 
 1. Create a bot record and get a default conversation flow to start from.
 2. Build a conversation graph visually — messages, questions, branching choices, conditions, a summary step,
@@ -63,7 +63,7 @@ previous architecture:
 | Stage                           | Description                                                                                   | Status                                                                                        |
 | ------------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | **1. Internal tool**            | A small team creates and manages a handful of Telegram bots for internal use.                 | Core functionality implemented                                                                |
-| **2. Internal multi-user beta** | Multiple team members use the same deployment with separate accounts.                         | Requires closing remaining multi-tenant isolation gaps (see [Roadmap](#roadmap))              |
+| **2. Internal multi-user beta** | Multiple team members use the same deployment with separate accounts.                         | The core bot and workflow operations enforce ownership                                        |
 | **3. Public beta**              | External users register and use the product with a shared, monitored deployment.              | Not started — depends on stage 2 hardening, observability, and rate limiting                  |
 | **4. Self-service SaaS**        | Users register, manage their own bots independently, and view usage analytics for their bots. | Long-term direction; requires publish/version history, analytics UI, and further backend work |
 
@@ -78,16 +78,16 @@ A longer-term architectural direction — extracting the Telegram runtime into a
   `condition`, `summary`, `end`.
 - A per-editor-instance state store (Zustand) with node/edge mutations, selection, and dirty-state tracking.
 - A property panel for editing node content per node type.
-- Domain-level workflow validation (graph structure, node connections, node data) before publishing.
-- Draft persistence (manual save) and a separate published snapshot, so editing never breaks a live bot.
+- Domain-level workflow validation before publishing.
+- Manual save and debounced autosave for drafts, with a separate published snapshot for live bots.
 - Publishing flow: registers a Telegram webhook for the bot and atomically stores the published snapshot.
 - A working Telegram runtime: receives webhook updates, tracks per-chat conversation state in PostgreSQL,
   executes the published graph node by node, and sends messages/inline keyboards back to the user.
 - Collection of end-of-conversation answers per chat (stored, not yet surfaced in any UI — see
   [Roadmap](#roadmap)).
 - Internationalization (English/Russian) across all user-facing UI.
-- Unit/integration tests (Vitest) for validation logic, domain services, and store behavior, plus end-to-end
-  tests (Playwright) for authentication and bot-creation flows.
+- Unit and integration tests (Vitest), plus Playwright coverage for authentication, bot creation, and security
+  headers.
 
 ## Architecture Overview
 
@@ -196,19 +196,15 @@ the project limits under **Authentication → Rate Limits** in the [Supabase das
 (see [Rate limits](https://supabase.com/docs/guides/auth/rate-limits)). Both sign-in and sign-up forms map the
 Auth error code `too_many_requests` to a localised user-facing message.
 
-**Authorization** (resource ownership) is enforced in application code path-by-path rather than through a
-database-level policy layer (no Row Level Security is used; Prisma accesses PostgreSQL directly). Bot creation
-and bot listing are correctly scoped to the authenticated user. Ownership enforcement is not yet uniform across
-every bot/workflow mutation — closing these gaps consistently is an active, tracked item (see
-[Production-Readiness Status](#production-readiness-status)) before any multi-user or public rollout.
+**Authorization** is enforced in server-side application code. Bot creation and listing are scoped to the
+authenticated user. Editor access, draft saves, publishing, and bot deletion check ownership via
+`botService.assertBotOwnership()`.
 
 ## Rate limiting
 
 Best-effort in-memory sliding-window limits (P1.2) protect publish, delete, and the Telegram webhook. Counters
-live in the current process/isolate (`src/shared/lib/rate-limit`). On Vercel they are **not** a global cap —
-a hard distributed limit needs Redis/Upstash later, once the Telegram runtime is extracted (P2.2). Limits are
-**not** applied only in `src/middleware.ts`: that matcher excludes `api`, and auth/Server Actions would not be
-covered there anyway.
+live in the current process or isolate (`src/shared/lib/rate-limit`). Distributed rate limiting and per-user
+quotas are tracked for public beta (P1.18).
 
 | Surface                            | Where                                     | Key                                                       | Over-limit behaviour                                                                               |
 | ---------------------------------- | ----------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -270,9 +266,9 @@ React, React Flow, or any editor-specific state:
 Outbound calls to the Telegram Bot API (`sendMessage`, `setWebhook`) live in
 `shared/api/telegram/client.ts` and `features/publish-bot/lib/telegram.ts`.
 
-Webhook requests are authenticated with `X-Telegram-Bot-Api-Secret-Token` (HMAC-derived per `botId`; the bot
-token is not in the webhook URL). Duplicate deliveries are ignored via tracked `update_id`. Over-limit
-handling is described under [Rate limiting](#rate-limiting).
+Webhook requests are authenticated with `X-Telegram-Bot-Api-Secret-Token`, derived via HMAC per `botId`.
+The deduplication check stores only the last processed `update_id` per bot and chat. Concurrent deliveries
+can both pass the check before the session is saved. See [Rate limiting](#rate-limiting) for over-limit behavior.
 
 ## Workflow Engine
 
@@ -293,27 +289,22 @@ the visual representation and the executed behavior in sync by construction.
 
 Validation happens in two complementary layers:
 
-1. **Domain graph validation** (`entities/workflow/lib/validation`) — a three-phase pipeline checking graph
-   structure (single reachable start, at least one end node), node connections (e.g. condition/choice edges),
-   and per-node-type data completeness. This runs before publishing and is fully unit-tested.
-2. **Schema validation** (Zod) on the persisted payload (`entities/workflow/model/validation.ts`) and on the
-   publish request (Telegram token format) before any database write.
+1. **Domain graph validation** (`entities/workflow/lib/validation`) checks graph structure, cycles without a
+   waiting node, node connections (including the one-edge-per-output rule), and node data. The editor runs it
+   before publishing. Server-side graph validation at publish time is tracked in P1.14.
+2. **Schema validation** (Zod) checks the draft payload before saving and the publish request before registering
+   the webhook.
 
-Publishing sequence: the client-side workflow is validated → the user supplies a Telegram bot token → the
-server registers the Telegram webhook → on success, the current draft is atomically promoted to a new
-`FlowSnapshot` inside a single database transaction.
+After client-side validation, the server checks bot ownership, uses the submitted or stored token, and registers
+the Telegram webhook. It then writes the latest draft to `FlowSnapshot` and saves any new token in a single
+database transaction. Each `Flow` keeps one published snapshot. Publish history and rollback are planned in P2.1.
 
 ## Testing Strategy
 
-- **Vitest + React Testing Library** for unit and component tests, colocated with the source they test.
-  Current coverage focuses on domain validation (all three validation phases), the bot/workflow service layer,
-  Zustand store mutations, and several UI components.
-- **Playwright** for end-to-end tests (`tests/`), currently covering authentication (sign-in/sign-up) and bot
-  creation.
-
-Known gap: the Telegram runtime (engine, webhook controller, node handlers) and the Prisma repositories/Server
-Actions do not yet have automated test coverage. Closing this gap is a near-term priority given that this code
-path directly affects real Telegram users once a bot is published.
+- **Vitest + React Testing Library** cover domain validation, the bot and workflow service layer, Server Actions,
+  editor state and autosave, UI components, and the Telegram engine, webhook controller, sessions, and node handlers.
+- **Playwright** covers authentication, bot creation, and security headers in `tests/`. End-to-end coverage for
+  draft saves, publishing, and webhook delivery is tracked in P1.11.
 
 ## CI/CD
 
@@ -370,7 +361,7 @@ To receive real Telegram updates locally, the webhook URL registered with Telegr
 | `DIRECT_URL`                                                       | Direct PostgreSQL connection string used by Prisma for migrations                                                                                                                                                                             |
 | `NEXT_PUBLIC_SUPABASE_URL`                                         | Supabase project URL                                                                                                                                                                                                                          |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY`                     | Supabase publishable (anon) key                                                                                                                                                                                                               |
-| `NEXT_PUBLIC_APP_URL`                                              | Public base URL used to construct the Telegram webhook URL when publishing a bot; falls back to `VERCEL_URL` if unset                                                                                                                         |
+| `NEXT_PUBLIC_APP_URL`                                              | Fallback public base URL for webhook registration when the request has no `Host` header. If unset, the action uses `VERCEL_URL`. Configured URL precedence is tracked in P1.20.                                                               |
 | `TELEGRAM_WEBHOOK_SECRET_KEY`                                      | Server-only key used to deterministically derive each bot's Telegram webhook secret (`HMAC-SHA256(botId)`); registered with Telegram as `secret_token` and verified on every incoming update via the `X-Telegram-Bot-Api-Secret-Token` header |
 | `RATE_LIMIT_MUTATION_MAX` / `RATE_LIMIT_MUTATION_WINDOW_SEC`       | In-memory cap for publish+delete per authenticated user (default `10` / `60s`). Does **not** apply to login/signup                                                                                                                            |
 | `RATE_LIMIT_WEBHOOK_IP_MAX` / `RATE_LIMIT_WEBHOOK_IP_WINDOW_SEC`   | In-memory cap for webhook requests with an invalid or missing secret, keyed by client IP (default `60` / `60s`)                                                                                                                               |
@@ -408,11 +399,11 @@ The table below is an honest snapshot of what still separates the current state 
 | Core editor, publishing, and Telegram runtime                          | Implemented and functional                                                                                                                                                              |
 | Domain validation and unit test coverage (validation, services, store) | Implemented                                                                                                                                                                             |
 | Authentication                                                         | Implemented (Supabase Auth)                                                                                                                                                             |
-| Authorization / multi-tenant isolation                                 | Partially implemented — not yet uniform across all mutations                                                                                                                            |
-| Telegram webhook transport security                                    | Not yet implemented                                                                                                                                                                     |
-| Telegram delivery idempotency                                          | Not yet implemented                                                                                                                                                                     |
+| Bot and workflow ownership                                             | Enforced on editor access, draft saves, publishing, and deletion                                                                                                                        |
+| Telegram webhook authentication                                        | Per-bot `X-Telegram-Bot-Api-Secret-Token` verification                                                                                                                                  |
+| Telegram delivery deduplication                                        | Last processed `update_id` per bot and chat                                                                                                                                             |
 | Structured logging / error monitoring                                  | Not yet implemented                                                                                                                                                                     |
-| Automated tests for the Telegram runtime                               | Not yet implemented                                                                                                                                                                     |
+| Automated tests for the Telegram runtime                               | Vitest covers the engine, webhook controller, sessions, and node handlers                                                                                                               |
 | Rate limiting                                                          | Implemented for publish/delete (`userId`) and the webhook (IP vs `botId`); login/signup are limited by Supabase Auth, not Next.js. In-memory / per-isolate — not a global cap on Vercel |
 | Deployment automation (containerization / deploy manifest)             | Not yet implemented                                                                                                                                                                     |
 | Bot usage analytics UI                                                 | Not yet implemented (underlying data is already collected)                                                                                                                              |
@@ -420,25 +411,7 @@ The table below is an honest snapshot of what still separates the current state 
 
 ## Roadmap
 
-The roadmap is organized by engineering phase rather than by individual task, in the order they are intended to
-be addressed:
-
-1. **Production hardening** — close remaining gaps in authorization consistency and database-level integrity
-   (constraints/indexes) so the application behaves correctly under multiple concurrent users.
-2. **Security and multi-tenant isolation** — make resource-ownership enforcement uniform across every bot and
-   workflow operation, as a prerequisite for any multi-user or public usage.
-3. **Telegram runtime reliability** — webhook transport verification, delivery idempotency, and visible error
-   handling for the execution engine, backed by automated tests.
-4. **Observability** — structured logging, error monitoring, and health checks, so operational issues are
-   detected before users report them.
-5. **Public beta readiness** — rate limiting, deployment automation, workflow autosave, and general production
-   UX polish (error boundaries, resilient loading/empty states).
-6. **Analytics** — surface the bot response data already being collected, starting with a simple per-bot view
-   and evolving toward aggregated usage insights.
-7. **Backend extraction into a dedicated Node.js service** — move the Telegram runtime into its own deployable
-   service once it is secure, tested, and observable (see [Future Architecture Evolution](#future-architecture-evolution)).
-8. **Self-service SaaS evolution** — publish history with rollback, a documented API surface, and the workflow
-   editor UX improvements (undo/redo, keyboard shortcuts) needed for a self-service audience.
+See the [Botizator roadmap](docs/roadmap.md) for priorities, dependencies, and remaining work.
 
 ## Future Architecture Evolution
 
