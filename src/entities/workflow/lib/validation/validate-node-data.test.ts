@@ -177,6 +177,24 @@ describe('validateNodeData', () => {
       ]);
     });
 
+    it.each([makeMessageNode('node-1'), makeQuestionNode('node-1')])(
+      'emits EMPTY_NODE_TEXT for a $type draft with non-string text',
+      (node) => {
+        Object.assign(node.data, { text: 42 });
+
+        const issues = validateNodeData([node], NO_EDGES);
+
+        expect(issues).toEqual([
+          {
+            code: 'EMPTY_NODE_TEXT',
+            severity: 'error',
+            nodeId: 'node-1',
+            messageKey: 'validation.emptyNodeText',
+          },
+        ]);
+      }
+    );
+
     it('emits EMPTY_NODE_TEXT for a message with attachments but no text', () => {
       const node = makeMessageNode('msg-1', { text: '', attachmentIds: ['file-1'] });
 

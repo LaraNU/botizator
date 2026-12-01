@@ -1,24 +1,24 @@
-import type { AppNode, QuestionAppNode } from '../../../model/types';
+import type { AppNode } from '../../../model/types';
 
 import type { NodeDataValidator, ValidationIssue } from '../types';
 
 /**
  * Validates question node data:
- * - Text must not be empty or whitespace-only. The runtime handler throws
+ * - Text must be a non-blank string. The runtime handler throws
  *   when asked to send a question without text.
  */
 export const questionNodeValidator: NodeDataValidator = (node: AppNode): ValidationIssue[] => {
-  const questionNode = node as QuestionAppNode;
-  const issues: ValidationIssue[] = [];
+  if (node.type !== 'question') return [];
 
-  if (!questionNode.data.text?.trim()) {
-    issues.push({
+  const text: unknown = node.data.text;
+  if (typeof text === 'string' && text.trim()) return [];
+
+  return [
+    {
       severity: 'error',
       code: 'EMPTY_NODE_TEXT',
-      nodeId: questionNode.id,
+      nodeId: node.id,
       messageKey: 'validation.emptyNodeText',
-    });
-  }
-
-  return issues;
+    },
+  ];
 };
