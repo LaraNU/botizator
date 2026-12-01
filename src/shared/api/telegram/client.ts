@@ -7,6 +7,16 @@ export type TelegramReplyMarkup = {
   inline_keyboard: TelegramInlineKeyboardButton[][];
 };
 
+export class TelegramApiError extends Error {
+  constructor(
+    readonly reason: 'network' | 'http_error' | 'invalid_response',
+    readonly httpStatus?: number
+  ) {
+    super('Telegram sendMessage failed');
+    this.name = 'TelegramApiError';
+  }
+}
+
 export async function sendTelegramMessage(
   token: string,
   chatId: number,
@@ -29,12 +39,15 @@ export async function sendTelegramMessage(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+  }).catch(() => {
+    throw new TelegramApiError('network');
   });
 
   if (!response.ok) {
-    const errorData = await response.json();
-    throw new Error(`Telegram API Error: ${JSON.stringify(errorData)}`);
+    throw new TelegramApiError('http_error', response.status);
   }
 
-  return response.json();
+  return response.json().catch(() => {
+    throw new TelegramApiError('invalid_response', response.status);
+  });
 }

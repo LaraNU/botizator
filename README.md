@@ -388,6 +388,12 @@ tests/              Playwright end-to-end tests
 
 See `project-structure.txt` in the repository root for the full, generated file tree.
 
+## Telegram webhook monitoring
+
+Set the server-only `SENTRY_DSN` to the Next.js project's DSN and set `SENTRY_ENVIRONMENT` to a name such as `staging` or `production`. Without a DSN, webhook failures are written only to the server's JSON logs. The Sentry integration sends diagnostic codes and correlation fields without raw exception stacks.
+
+Filter Sentry Issues by the environment and `source:server_diagnostics`. Open an event to find its `requestId` in Additional Data, then search for the same ID in the server logs. The event code and stage distinguish an internal processing failure from a successful webhook response, including when Telegram receives HTTP `200`.
+
 ## Production-Readiness Status
 
 The core product loop — build a workflow, publish it, run it against real Telegram users — works end to end.
@@ -402,7 +408,7 @@ The table below is an honest snapshot of what still separates the current state 
 | Bot and workflow ownership                                             | Enforced on editor access, draft saves, publishing, and deletion                                                                                                                        |
 | Telegram webhook authentication                                        | Per-bot `X-Telegram-Bot-Api-Secret-Token` verification                                                                                                                                  |
 | Telegram delivery deduplication                                        | Last processed `update_id` per bot and chat                                                                                                                                             |
-| Structured logging / error monitoring                                  | Not yet implemented                                                                                                                                                                     |
+| Structured logging / error monitoring                                  | Implemented for the Telegram webhook and verified locally. Deploy and configure environment-specific alerts before enabling in production.                                                |
 | Automated tests for the Telegram runtime                               | Vitest covers the engine, webhook controller, sessions, and node handlers                                                                                                               |
 | Rate limiting                                                          | Implemented for publish/delete (`userId`) and the webhook (IP vs `botId`); login/signup are limited by Supabase Auth, not Next.js. In-memory / per-isolate — not a global cap on Vercel |
 | Deployment automation (containerization / deploy manifest)             | Not yet implemented                                                                                                                                                                     |
