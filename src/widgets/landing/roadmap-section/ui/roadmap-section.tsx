@@ -5,17 +5,17 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card';
 const ROADMAP_GROUPS = [
   {
     titleKey: 'availableTitle',
-    keys: ['editor', 'snapshots', 'isolation', 'i18n'] as const,
+    keys: ['editor', 'snapshots', 'autosave', 'isolation', 'i18n'] as const,
     prefix: 'available',
   },
   {
     titleKey: 'inProgressTitle',
-    keys: ['autosave', 'rateLimit', 'observability'] as const,
+    keys: ['rateLimit'] as const,
     prefix: 'inProgress',
   },
   {
     titleKey: 'plannedTitle',
-    keys: ['analytics', 'versions', 'runtime'] as const,
+    keys: ['observability', 'analytics', 'versions', 'runtime'] as const,
     prefix: 'planned',
   },
 ] as const;

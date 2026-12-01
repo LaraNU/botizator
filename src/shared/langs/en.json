@@ -312,15 +312,15 @@
       "available": {
         "editor": "Visual workflow editor and Telegram publish",
         "snapshots": "Draft vs published snapshots",
+        "autosave": "Autosave in the editor",
         "isolation": "Per-user bot isolation",
         "i18n": "Russian and English interface"
       },
       "inProgress": {
-        "autosave": "Autosave in the editor",
-        "rateLimit": "Rate limiting and abuse protection",
-        "observability": "Structured logging and error monitoring"
+        "rateLimit": "Distributed rate limiting and per-user quotas"
       },
       "planned": {
+        "observability": "Structured logging and error monitoring",
         "analytics": "Bot usage analytics",
         "versions": "Versioned publishes and rollback",
         "runtime": "Dedicated Telegram runtime service"
