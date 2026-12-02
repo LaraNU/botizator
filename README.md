@@ -26,6 +26,9 @@ register, build, and publish their own bots.
   - [Data Model Overview](#data-model-overview)
   - [Authentication and Authorization](#authentication-and-authorization)
   - [Rate limiting](#rate-limiting)
+  - [Security](#security)
+    - [Bot token encryption](#bot-token-encryption)
+    - [HTTP security headers](#http-security-headers)
   - [Telegram Integration](#telegram-integration)
   - [Workflow Engine](#workflow-engine)
   - [Validation and Publishing Flow](#validation-and-publishing-flow)
@@ -34,6 +37,7 @@ register, build, and publish their own bots.
   - [Local Development Setup](#local-development-setup)
   - [Environment Variables](#environment-variables)
   - [Project Structure](#project-structure)
+  - [Telegram webhook monitoring](#telegram-webhook-monitoring)
   - [Production-Readiness Status](#production-readiness-status)
   - [Roadmap](#roadmap)
   - [Future Architecture Evolution](#future-architecture-evolution)
@@ -408,7 +412,7 @@ The table below is an honest snapshot of what still separates the current state 
 | Bot and workflow ownership                                             | Enforced on editor access, draft saves, publishing, and deletion                                                                                                                        |
 | Telegram webhook authentication                                        | Per-bot `X-Telegram-Bot-Api-Secret-Token` verification                                                                                                                                  |
 | Telegram delivery deduplication                                        | Last processed `update_id` per bot and chat                                                                                                                                             |
-| Structured logging / error monitoring                                  | Implemented for the Telegram webhook and verified locally. Deploy and configure environment-specific alerts before enabling in production.                                                |
+| Structured logging / error monitoring                                  | Implemented for the Telegram webhook and verified on the production deployment with a test bot. Broader server coverage is pending.                                                     |
 | Automated tests for the Telegram runtime                               | Vitest covers the engine, webhook controller, sessions, and node handlers                                                                                                               |
 | Rate limiting                                                          | Implemented for publish/delete (`userId`) and the webhook (IP vs `botId`); login/signup are limited by Supabase Auth, not Next.js. In-memory / per-isolate — not a global cap on Vercel |
 | Deployment automation (containerization / deploy manifest)             | Not yet implemented                                                                                                                                                                     |
