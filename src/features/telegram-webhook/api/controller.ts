@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
 import type { AppNode, AppEdge } from '@/entities/workflow';
@@ -5,12 +6,14 @@ import { flowSnapshotRepository } from '@/entities/workflow/server/snapshot-repo
 import { botService } from '@/entities/bot/server';
 import { decryptToken, isEncryptedToken } from '@/shared/lib/crypto';
 import { consumeWebhookBotRateLimit, consumeWebhookIpRateLimit } from '@/shared/lib/rate-limit';
+import { reportServerFailure } from '@/shared/lib/observability/server';
 
 import type { TelegramUpdate, UserContext } from '../model/types';
 
 import { getUserSessionState, saveUserSession, isUpdateAlreadyProcessed } from '../lib/session';
 import { runWorkflowEngine } from '../lib/engine';
 import { getClientIp } from '../lib/client-ip';
+import { describeWebhookFailure } from '../lib/describe-webhook-failure';
 
 const TELEGRAM_SECRET_TOKEN_HEADER = 'x-telegram-bot-api-secret-token';
 
@@ -26,7 +29,7 @@ export async function handleTelegramWebhook(request: NextRequest): Promise<NextR
   // a server-only key, so a forged/unknown botId is rejected for free.
   const providedSecret = request.headers.get(TELEGRAM_SECRET_TOKEN_HEADER);
 
-  if (!botService.verifyWebhookSecret(botId, providedSecret)) {
+  if (!verifyWebhookSecret(botId, providedSecret)) {
     consumeWebhookIpRateLimit(getClientIp(request));
     return NextResponse.json({ error: 'Invalid secret token' }, { status: 401 });
   }
@@ -37,18 +40,24 @@ export async function handleTelegramWebhook(request: NextRequest): Promise<NextR
     return NextResponse.json({ success: true });
   }
 
+  const requestId = randomUUID();
+  let updateId: number | undefined;
+  let stage = 'bot_lookup';
+
   try {
     // The bot token is read from the database, never trusted from the request —
     // the URL only ever carries `botId`, keeping the live token out of logs/proxies.
     const bot = await botService.getBotById(botId);
 
     if (!bot?.token) {
-      console.error(`[webhook] Invariant violation: bot "${botId}" has no token configured.`);
+      reportServerFailure({ requestId, botId, stage, code: 'webhook_bot_token_missing' });
 
       return NextResponse.json({ error: 'Bot is not published' }, { status: 500 });
     }
 
+    stage = 'parse_update';
     const update = (await request.json()) as TelegramUpdate;
+    updateId = update.update_id;
 
     const callbackQuery = update.callback_query;
 
@@ -69,6 +78,7 @@ export async function handleTelegramWebhook(request: NextRequest): Promise<NextR
     // branch resets the dialog without touching the DB — a retried `/start` would
     // otherwise re-send the welcome step every time. Runs after the message/callback
     // filter above since irrelevant update types have no side effects to deduplicate.
+    stage = 'session_deduplication';
     if (await isUpdateAlreadyProcessed(botId, chatId.toString(), update.update_id)) {
       return NextResponse.json({ success: true });
     }
@@ -79,12 +89,14 @@ export async function handleTelegramWebhook(request: NextRequest): Promise<NextR
     if (isEncryptedToken(bot.token)) {
       try {
         plaintextToken = decryptToken(bot.token);
-      } catch (err) {
-        console.error(
-          `[webhook] Invariant violation: bot "${botId}" token cannot be decrypted. ` +
-            `Check BOT_TOKEN_ENCRYPTION_KEY and re-run the migration script.`,
-          err
-        );
+      } catch {
+        reportServerFailure({
+          requestId,
+          botId,
+          updateId,
+          stage: 'decrypt_token',
+          code: 'webhook_token_decryption_failed',
+        });
         return NextResponse.json({ error: 'Bot configuration error' }, { status: 500 });
       }
     } else {
@@ -107,13 +119,17 @@ export async function handleTelegramWebhook(request: NextRequest): Promise<NextR
     // Webhook reads exclusively from the published snapshot — never from the draft.
     // If no snapshot exists the invariant (token → snapshot) is violated: this is a
     // data integrity error, not a graceful degradation scenario.
+    stage = 'load_snapshot';
     const snapshot = await flowSnapshotRepository.findByBotId(botId);
 
     if (!snapshot) {
-      console.error(
-        `[webhook] Invariant violation: bot "${botId}" has no published FlowSnapshot. ` +
-          `Data migration may be incomplete or the bot was never published via the new flow.`
-      );
+      reportServerFailure({
+        requestId,
+        botId,
+        updateId,
+        stage,
+        code: 'webhook_snapshot_missing',
+      });
 
       return NextResponse.json(
         { error: 'Published workflow snapshot not found.' },
@@ -121,12 +137,14 @@ export async function handleTelegramWebhook(request: NextRequest): Promise<NextR
       );
     }
 
+    stage = 'read_session';
     const { currentNodeId: initialNodeId, tempData } = await getUserSessionState(
       context.botId,
       context.chatId,
       context.userText || ''
     );
 
+    stage = 'execute_workflow';
     const finalNodeId = await runWorkflowEngine({
       nodes: snapshot.nodes as AppNode[],
       edges: snapshot.edges as AppEdge[],
@@ -135,12 +153,31 @@ export async function handleTelegramWebhook(request: NextRequest): Promise<NextR
       tempData,
     });
 
+    stage = 'save_session';
     await saveUserSession(context.botId, context.chatId, finalNodeId, tempData, update.update_id);
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('❌ Webhook Execution Error:', error);
+    reportServerFailure({
+      requestId,
+      botId,
+      updateId,
+      ...describeWebhookFailure(error, stage),
+    });
 
     return NextResponse.json({ success: true });
+  }
+}
+
+function verifyWebhookSecret(botId: string, providedSecret: string | null): boolean {
+  try {
+    return botService.verifyWebhookSecret(botId, providedSecret);
+  } catch (error) {
+    reportServerFailure({
+      requestId: randomUUID(),
+      stage: 'verify_secret',
+      code: 'webhook_secret_verification_failed',
+    });
+    throw error;
   }
 }

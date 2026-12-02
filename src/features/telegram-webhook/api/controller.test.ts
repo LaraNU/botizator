@@ -8,8 +8,12 @@ import { getUserSessionState, saveUserSession, isUpdateAlreadyProcessed } from '
 import { runWorkflowEngine } from '../lib/engine';
 import { WorkflowExecutionLimitError } from '../lib/execution-limit-error';
 import { consumeWebhookBotRateLimit, consumeWebhookIpRateLimit } from '@/shared/lib/rate-limit';
+import { reportServerFailure } from '@/shared/lib/observability/server';
+import { TelegramApiError } from '@/shared/api/telegram';
 import type { Bot } from '@prisma/client';
 import type { FlowSnapshot } from '@prisma/client';
+
+vi.mock('@/shared/lib/observability/server', () => ({ reportServerFailure: vi.fn() }));
 
 vi.mock('@/entities/bot/server', () => ({
   botService: {
@@ -149,6 +153,23 @@ describe('handleTelegramWebhook', () => {
 
     expect(response.status).toBe(401);
     expect(botService.getBotById).not.toHaveBeenCalled();
+    expect(reportServerFailure).not.toHaveBeenCalled();
+  });
+
+  test('should report secret verification errors without request credentials or an unverified bot ID', async () => {
+    const error = new Error('TELEGRAM_WEBHOOK_SECRET_KEY environment variable is not set');
+    vi.mocked(botService.verifyWebhookSecret).mockImplementationOnce(() => {
+      throw error;
+    });
+
+    await expect(handleTelegramWebhook(buildRequest({ secret: mockSecret }))).rejects.toBe(error);
+
+    expect(botService.getBotById).not.toHaveBeenCalled();
+    expect(reportServerFailure).toHaveBeenCalledExactlyOnceWith({
+      requestId: expect.any(String),
+      stage: 'verify_secret',
+      code: 'webhook_secret_verification_failed',
+    });
   });
 
   test('should return 500 and never run the engine when the bot has no token configured', async () => {
@@ -159,6 +180,12 @@ describe('handleTelegramWebhook', () => {
 
     expect(response.status).toBe(500);
     expect(runWorkflowEngine).not.toHaveBeenCalled();
+    expect(reportServerFailure).toHaveBeenCalledExactlyOnceWith({
+      requestId: expect.any(String),
+      botId: mockBotId,
+      code: 'webhook_bot_token_missing',
+      stage: 'bot_lookup',
+    });
   });
 
   test('should read the bot token from the database, not from the request, and run the engine', async () => {
@@ -185,6 +212,31 @@ describe('handleTelegramWebhook', () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ success: true });
+    expect(reportServerFailure).toHaveBeenCalledExactlyOnceWith({
+      requestId: expect.any(String),
+      botId: mockBotId,
+      updateId: 100,
+      code: 'webhook_processing_failed',
+      stage: 'load_snapshot',
+    });
+  });
+
+  test('should classify Telegram API failures and skip saving the session', async () => {
+    vi.mocked(botService.verifyWebhookSecret).mockReturnValue(true);
+    vi.mocked(runWorkflowEngine).mockRejectedValue(new TelegramApiError('http_error', 400));
+
+    const response = await handleTelegramWebhook(buildRequest({ secret: mockSecret }));
+    expect(response.status).toBe(200);
+    expect(saveUserSession).not.toHaveBeenCalled();
+    expect(reportServerFailure).toHaveBeenCalledExactlyOnceWith({
+      requestId: expect.any(String),
+      botId: mockBotId,
+      updateId: 100,
+      code: 'webhook_telegram_send_message_failed',
+      stage: 'telegram_api',
+      reason: 'http_error',
+      httpStatus: 400,
+    });
   });
 
   test('should return 200 without saving the session when the engine hits an execution limit', async () => {
@@ -199,6 +251,9 @@ describe('handleTelegramWebhook', () => {
     await expect(response.json()).resolves.toEqual({ success: true });
     // Session stays on the previous node, so a cycle cannot advance persisted state.
     expect(saveUserSession).not.toHaveBeenCalled();
+    expect(reportServerFailure).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'webhook_workflow_cycle' })
+    );
   });
 
   test('should return 500 and never run the engine when no snapshot has been published', async () => {
@@ -221,6 +276,7 @@ describe('handleTelegramWebhook', () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ success: true });
     expect(runWorkflowEngine).not.toHaveBeenCalled();
+    expect(reportServerFailure).not.toHaveBeenCalled();
   });
 
   test('should ignore updates without a resolvable chat id', async () => {
@@ -298,6 +354,7 @@ describe('handleTelegramWebhook', () => {
       expect(isUpdateAlreadyProcessed).toHaveBeenCalledWith(mockBotId, '1', 100);
       expect(runWorkflowEngine).not.toHaveBeenCalled();
       expect(saveUserSession).not.toHaveBeenCalled();
+      expect(reportServerFailure).not.toHaveBeenCalled();
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toEqual({ success: true });
     });
@@ -392,6 +449,7 @@ describe('handleTelegramWebhook', () => {
       expect(consumeWebhookIpRateLimit).not.toHaveBeenCalled();
       expect(botService.getBotById).not.toHaveBeenCalled();
       expect(runWorkflowEngine).not.toHaveBeenCalled();
+      expect(reportServerFailure).not.toHaveBeenCalled();
     });
   });
 });
